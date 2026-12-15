@@ -1,3 +1,11 @@
+let invitationToken=new URLSearchParams(location.hash.slice(1)).get('set_password');
+if(invitationToken)history.replaceState(null,'',location.pathname+location.search);
+async function openInvitation(){
+ const form=$('#invitation-form');$('#invitation-dialog').showModal();
+ try{const info=await api('/api/auth/invitations/inspect',{method:'POST',body:JSON.stringify({token:invitationToken})});$('#invitation-info').textContent=info.name+' - '+info.email+' - Expires '+info.expires_at.slice(0,16).replace('T',' ')+' UTC';form.hidden=false;}
+ catch(error){$('#invitation-info').textContent='Ask your NHRC administrator to resend your invitation.';errorAt('#invitation-error',error);invitationToken=null;}
+ form.addEventListener('submit',async event=>{event.preventDefault();$('#invitation-error').hidden=true;if(form.elements.password.value!==form.elements.confirmation.value){errorAt('#invitation-error',new Error('The passwords do not match.'));return;}const button=form.querySelector('button');button.disabled=true;try{const result=await api('/api/auth/invitations/accept',{method:'POST',body:JSON.stringify({token:invitationToken,password:form.elements.password.value})});form.reset();form.hidden=true;invitationToken=null;$('#invitation-info').textContent='Your password is set. Close this window and sign in with '+result.email+'.';$('#welcome-login-form [name=email]').value=result.email;}catch(error){errorAt('#invitation-error',error);}finally{button.disabled=false;}});
+}
 const studyGroups={team:'Team studies',shared_demo:'Shared demos',anonymous_demo:'Private demos',all:'All studies'};
 let studyQuery='',studyScopeSelection='team';
 function studyScope(study){return study.study_scope||(study.workspace_id==='demo:team-review'?'shared_demo':study.workspace_id.startsWith('demo:')?'anonymous_demo':'team');}
@@ -23,6 +31,7 @@ async function enterPrivateDemo(){
  try{state.anonymousMode=true;if(!apiSession){const result=await api('/api/session',{method:'POST',body:'{}'});rememberSession(result.token);}await bootstrap();resetStudyGroup();renderNavigation();renderDashboard();}catch(error){showWelcome();toast(error.message);}
 }
 function setupEntrance(){
+ if(invitationToken)openInvitation();
  $('#welcome-signin').addEventListener('click',()=>{$('#welcome-login-form [name=email]').focus();});
  $('#welcome-demo').addEventListener('click',()=>{const details=$('#welcome-demo-details');details.open=true;details.scrollIntoView({block:'nearest',behavior:'smooth'});});
  $('#private-demo').addEventListener('click',enterPrivateDemo);
