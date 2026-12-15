@@ -99,11 +99,11 @@ function renderWindingMap(visibleSteps){
    labels.forEach((lines,j)=>{const [dx,dy]=offsets[j];svg+=`<circle class="inside-activity ${saved[`${step.id}-${j}`]===true?'checked':''}" cx="${x+dx}" cy="${y+dy}" r="49"/>${svgText(lines,x+dx,y+dy+4,'inside-label')}`;});
   }else if(type==='documents'){
    svg+=`<rect x="${x-153}" y="${y-200}" width="286" height="286" rx="18" class="document-sheet"/><text x="${x-125}" y="${y-173}" class="document-number">${step.p+1}.${step.s+1} · ${done?`${done}/3 checked`:'DOCUMENTS & PLANS'}</text>${svgText(heading,x-10,y-126,'document-title')}`;
-   labels.forEach((lines,j)=>{const ay=y-62+j*49;svg+=`<circle cx="${x-123}" cy="${ay-2}" r="10" class="document-bullet"/><text x="${x-123}" y="${ay+2}" class="bullet-number">${saved[`${step.id}-${j}`]===true?'✓':j+1}</text>${svgText(lines,x-2,ay,'document-item')}`;});
+   labels.forEach((lines,j)=>{const ay=y-62+j*49;svg+=`<circle cx="${x-123}" cy="${ay-2}" r="10" class="document-bullet"/><text x="${x-123}" y="${ay+2}" class="bullet-number">${saved[`${step.id}-${j}`]===true?'✓':j+1}</text>${svgText(lines,x-103,ay,'document-item')}`;});
    svg+=`<rect x="${x-87}" y="${y+99}" width="174" height="28" rx="14" class="group-tag"/><text x="${x}" y="${y+118}" class="group-tag-text">Open stage form +</text>`;
   }else{
    svg+=`<circle cx="${x}" cy="${y}" r="71" class="station-rim"/><circle cx="${x}" cy="${y}" r="62" class="station-core"/><text x="${x}" y="${y-40}" class="station-number">${step.p+1}.${step.s+1}${done===3?' ✓':''}</text>${svgText(heading,x,y+1,'station-label')}<text x="${x}" y="${y+37}" class="station-open">${done?`${done}/3 checked`:'Explore +'}</text><path d="M${x} ${y+72} V${y+90}" class="group-stem"/><rect x="${x-134}" y="${y+90}" width="268" height="136" rx="16" class="activity-group"/>`;
-   labels.forEach((lines,j)=>{svg+=`<circle cx="${x-111}" cy="${y+117+j*41}" r="4" fill="${color}"/>${svgText(lines,x+3,y+117+j*41,'group-item')}`;});
+   labels.forEach((lines,j)=>{svg+=`<circle cx="${x-111}" cy="${y+117+j*41}" r="4" fill="${color}"/>${svgText(lines,x-97,y+117+j*41,'group-item')}`;});
   }
   svg+='</g>';
  });
