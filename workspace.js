@@ -1,4 +1,4 @@
-const requestedStudyId=new URL(location.href).searchParams.get('study');
+const requestedStudyId=new URL(location.href).searchParams.get('study'),requestedAdminView=new URL(location.href).searchParams.get('view')==='admin';
 const APP_CONFIG=window.NHRC_CONFIG||{},API_ORIGIN=(APP_CONFIG.apiOrigin||location.origin).replace(/\/$/,''),APP_BASE=APP_CONFIG.appBase||'/';
 const CROSS_ORIGIN=API_ORIGIN!==location.origin,SESSION_KEY='nhrc-review-session:'+API_ORIGIN+APP_BASE;
 let apiSession='';try{apiSession=localStorage.getItem(SESSION_KEY)||'';}catch{}
@@ -23,7 +23,8 @@ async function api(path,options={}){const response=await fetch(API_ORIGIN+path,{
 function rememberSession(token){apiSession=token;try{localStorage.setItem(SESSION_KEY,token);}catch{toast('This browser cannot retain the review session after closing.');}}
 function statsHTML(items){return items.map(([value,label,type])=>`<div class="stat ${type||''}"><strong>${value}</strong><span>${label}</span></div>`).join('');}
 async function bootstrap(keep=false){
- $('#page-error').hidden=true;try{state.boot=await api('/api/bootstrap');state.studies=state.boot.studies;$('#identity').textContent=state.boot.identity.workspace_label;updateAccountUI();$('#email-mode').textContent=state.boot.email_mode==='live'?'Live email sending is enabled.':'Emails stay in the test outbox.';renderNavigation();renderDashboard();$('#loading').hidden=true;if(keep&&state.current)await selectStudy(state.current.study.id);else showDashboard();}catch(error){$('#loading').hidden=true;errorAt('#page-error',error);if(error.status===401){clearLocalSession();showSignIn();}}
+ const adminWasOpen=keep&&!$('#admin-panel').hidden;
+ $('#page-error').hidden=true;try{state.boot=await api('/api/bootstrap');state.studies=state.boot.studies;$('#identity').textContent=state.boot.identity.workspace_label;updateAccountUI();$('#email-mode').textContent=state.boot.email_mode==='live'?'Live email sending is enabled.':'Emails stay in the test outbox.';renderNavigation();renderDashboard();$('#loading').hidden=true;if(adminWasOpen)await openAdmin();else if(keep&&state.current)await selectStudy(state.current.study.id);else showDashboard();}catch(error){$('#loading').hidden=true;errorAt('#page-error',error);if(error.status===401){clearLocalSession();showSignIn();}}
 }
 function renderNavigation(){const nav=$('#study-navigation');nav.replaceChildren();state.studies.forEach(study=>{const button=document.createElement('button');button.className='study-nav-item';button.innerHTML=`<span>${escapeHTML(study.code)}</span><strong>${escapeHTML(study.title)}</strong>`;button.classList.toggle('selected',state.current?.study.id===study.id);button.addEventListener('click',()=>selectStudy(study.id));nav.append(button);});}
 function renderDashboard(){
@@ -83,4 +84,4 @@ $('#member-form').addEventListener('submit',async event=>{event.preventDefault()
 $('#run-reminders').addEventListener('click',async()=>{const button=$('#run-reminders');button.disabled=true;button.textContent='Checking…';try{const result=await api('/api/reminders/run',{method:'POST',body:JSON.stringify({study_id:state.current.study.id})});await loadOutbox();toast(`${result.created} new reminder${result.created===1?'':'s'} prepared; ${result.sent} sent; ${result.failed} failed.`);}catch(error){errorAt('#page-error',error);}finally{button.disabled=false;button.textContent='Check due reminders';}});
 window.addEventListener('beforeunload',event=>{if(state.dirty){event.preventDefault();event.returnValue='';}});
 setupAccounts();
-preparePasswordSession().then(()=>bootstrap()).then(()=>{const sid=requestedStudyId;if(sid&&state.studies.some(s=>s.id===sid))selectStudy(sid);}).catch(error=>{$('#loading').hidden=true;errorAt('#page-error',error);});
+preparePasswordSession().then(()=>bootstrap()).then(()=>{const sid=requestedStudyId;if(requestedAdminView&&state.boot?.identity.account?.role==='admin')return openAdmin();if(sid&&state.studies.some(s=>s.id===sid))return selectStudy(sid);}).catch(error=>{$('#loading').hidden=true;errorAt('#page-error',error);});
