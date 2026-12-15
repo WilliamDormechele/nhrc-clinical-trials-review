@@ -4,6 +4,6 @@ Frontend hosted on GitHub Pages. The database, authorization, and reminder servi
 
 Review: https://williamdormechele.github.io/nhrc-clinical-trials-review/
 
-This demonstration is for sample study information. Email reminders remain in test-outbox mode until a verified sender and email provider are configured.
+Email/password accounts are created by an NHRC administrator. The sign-in screen offers shared demo roles for team review; no ChatGPT account is needed. This demonstration is for sample study information. Email reminders remain in test-outbox mode until a verified sender and email provider are configured.
 
 The NHRC logo is from https://navrongo-hrc.org/ .
