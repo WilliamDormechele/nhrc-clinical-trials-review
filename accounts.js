@@ -1,17 +1,19 @@
 const accountRoles={admin:'NHRC Admin',manager:'Study Manager',member:'Team Member',reviewer:'Reviewer'};
-const adminSections=['overview','users','studies','reminders','activity'];
+const adminSections=['overview','users','studies','reminders','requests','activity'];
 const initialSection=new URL(location.href).searchParams.get('section');
-let adminData=null,adminSection=adminSections.includes(initialSection)?initialSection:'overview',authInfo=null,adminStudyQuery='';
+let adminData=null,adminSection=adminSections.includes(initialSection)?initialSection:'overview',authInfo=null,adminStudyQuery='',adminStudyScope=['team','shared_demo','anonymous_demo','all'].includes(new URL(location.href).searchParams.get('scope'))?new URL(location.href).searchParams.get('scope'):'team';
 function clearLocalSession(){apiSession='';try{localStorage.removeItem(SESSION_KEY);}catch{}}
 function showSignIn(){
  $('#login-form').reset();$('#login-error').hidden=true;$('#login-dialog').showModal();$('#login-form [name=email]').focus();
 }
 async function preparePasswordSession(){
  authInfo=await api('/api/auth/info');
- const demo=$('#demo-accounts');demo.replaceChildren();
- for(const account of authInfo.demo_accounts){const button=document.createElement('button');button.type='button';button.className='demo-account';button.innerHTML=`<strong>${escapeHTML(accountRoles[account.role])}</strong><span>${escapeHTML(account.email)}</span>`;button.addEventListener('click',()=>{$('#login-form').elements.email.value=account.email;$('#login-form').elements.password.value=authInfo.demo_password;$('#login-submit').focus();});demo.append(button);}
- $('#demo-access').hidden=!authInfo.demo_enabled;
- if(!apiSession){const result=await api('/api/session',{method:'POST',body:'{}'});rememberSession(result.token);}
+ for(const [containerId,formId] of [['#demo-accounts','#login-form'],['#welcome-demo-accounts','#welcome-login-form']]){
+  const container=$(containerId);container.replaceChildren();
+  for(const account of authInfo.demo_accounts){const button=document.createElement('button');button.type='button';button.className='demo-account';button.innerHTML=`<strong>${escapeHTML(accountRoles[account.role])}</strong><span>${escapeHTML(account.role==='reviewer'?'Read-only study review':account.role==='manager'?'Manage the shared sample studies':'Edit the shared sample studies')}</span>`;button.addEventListener('click',()=>{const form=$(formId);form.elements.email.value=account.email;form.elements.password.value=authInfo.demo_password;form.querySelector('[type=submit]').focus();});container.append(button);}
+ }
+ $('#demo-access').hidden=!authInfo.demo_enabled;$('#welcome-demo-details').hidden=!authInfo.demo_enabled;
+
 }
 function updateAccountUI(){
  const account=state.boot.identity.account;
@@ -26,19 +28,20 @@ function showPasswordChange(required=false){
 }
 async function refreshSignedIn(){
  const returnToAdmin=new URL(location.href).searchParams.get('view')==='admin';
+ state.anonymousMode=false;resetStudyGroup();
  $('#admin-panel').hidden=true;state.current=null;state.tab='map';state.dirty=false;
  await bootstrap();if(returnToAdmin&&state.boot?.identity.account?.role==='admin'&&!state.boot.identity.account.must_change_password)await openAdmin();
 }
 function setupAccounts(){
  $('#signin').addEventListener('click',showSignIn);
- $('#login-form').addEventListener('submit',async event=>{
-  event.preventDefault();const form=event.currentTarget,button=$('#login-submit');button.disabled=true;$('#login-error').hidden=true;
-  try{const result=await api('/api/auth/login',{method:'POST',body:JSON.stringify(Object.fromEntries(new FormData(form)))});rememberSession(result.token);form.reset();$('#login-dialog').close();await refreshSignedIn();toast('Signed in as '+result.account.name+'.');}catch(error){errorAt('#login-error',error);}finally{button.disabled=false;}
+ for(const selector of ['#login-form','#welcome-login-form'])$(selector).addEventListener('submit',async event=>{
+  event.preventDefault();const form=event.currentTarget,button=form.querySelector('[type=submit]'),errorBox=form.querySelector('.form-error')||$('#login-error');button.disabled=true;errorBox.hidden=true;
+  try{const result=await api('/api/auth/login',{method:'POST',body:JSON.stringify(Object.fromEntries(new FormData(form)))});rememberSession(result.token);form.reset();if($('#login-dialog').open)$('#login-dialog').close();await refreshSignedIn();toast('Signed in as '+result.account.name+'.');}catch(error){errorBox.hidden=false;errorBox.textContent=error.message;}finally{button.disabled=false;}
  });
  $('#signout').addEventListener('click',async()=>{
   if(state.dirty&&!confirm('Sign out and discard unsaved form changes?'))return;
-  try{await api('/api/auth/logout',{method:'POST',body:'{}'});}catch(error){if(error.status!==401){toast(error.message);return;}}
-  clearLocalSession();await preparePasswordSession();await refreshSignedIn();toast('Signed out. Your study records remain saved.');
+  try{if(state.boot?.identity.account)await api('/api/auth/logout',{method:'POST',body:'{}'});}catch(error){if(error.status!==401){toast(error.message);return;}}
+  clearLocalSession();state.boot=null;state.studies=[];state.current=null;state.dirty=false;showWelcome();await preparePasswordSession();toast('Signed out. Your study records remain saved.');
  });
  $('#password-button').addEventListener('click',()=>showPasswordChange());
  $('#password-dialog').addEventListener('cancel',event=>{if($('#password-dialog').dataset.required==='true')event.preventDefault();});
@@ -50,6 +53,7 @@ function setupAccounts(){
  $('#admin-nav').addEventListener('click',()=>openAdmin());
  document.querySelectorAll('[data-admin-section]').forEach(button=>button.addEventListener('click',()=>{adminSection=button.dataset.adminSection;renderAdmin();}));
  $('#admin-refresh').addEventListener('click',()=>openAdmin());
+ $('#admin-study-scope').addEventListener('change',event=>{adminStudyScope=event.target.value;adminStudyQuery='';openAdmin();});
  $('#account-create-form').addEventListener('submit',async event=>{
   event.preventDefault();const form=event.currentTarget,button=form.querySelector('[type=submit]');button.disabled=true;$('#account-create-error').hidden=true;
   try{const result=await api('/api/admin/users',{method:'POST',body:JSON.stringify(Object.fromEntries(new FormData(form)))});form.reset();$('#account-create-dialog').close();showTemporaryPassword(result.account.email,result.temporary_password);await openAdmin();}catch(error){errorAt('#account-create-error',error);}finally{button.disabled=false;}
@@ -60,14 +64,15 @@ function showTemporaryPassword(email,password){$('#temporary-email').textContent
 async function openAdmin(){
  if(state.dirty&&!confirm('Leave this form and discard unsaved changes?'))return;
  state.dirty=false;$('#page-error').hidden=true;$('#loading').hidden=false;
- try{const [panel,boot]=await Promise.all([api('/api/admin/overview'),api('/api/bootstrap')]);adminData=panel;state.boot=boot;state.studies=boot.studies;state.current=null;renderNavigation();renderDashboard();updateAccountUI();$('#dashboard').hidden=true;$('#study-workspace').hidden=true;$('#admin-panel').hidden=false;$('#all-studies').classList.remove('active');$('#admin-nav').classList.add('active');renderAdmin();return true;}catch(error){errorAt('#page-error',error);if(error.status===401){clearLocalSession();$('#admin-panel').hidden=true;$('#admin-nav').hidden=true;$('#identity').textContent='Please sign in again';$('#signin').hidden=false;$('#signout').hidden=true;$('#password-button').hidden=true;showSignIn();}return false;}finally{$('#loading').hidden=true;}
+ try{const [panel,boot]=await Promise.all([api('/api/admin/overview?study_scope='+encodeURIComponent(adminStudyScope)),api('/api/bootstrap')]);adminData=panel;state.boot=boot;state.studies=boot.studies;state.current=null;showWorkspace();renderNavigation();renderDashboard();updateAccountUI();$('#dashboard').hidden=true;$('#study-workspace').hidden=true;$('#admin-panel').hidden=false;$('#all-studies').classList.remove('active');$('#admin-nav').classList.add('active');renderAdmin();return true;}catch(error){errorAt('#page-error',error);if(error.status===401){clearLocalSession();$('#admin-panel').hidden=true;$('#admin-nav').hidden=true;$('#identity').textContent='Please sign in again';$('#signin').hidden=false;$('#signout').hidden=true;$('#password-button').hidden=true;showSignIn();}return false;}finally{$('#loading').hidden=true;}
 }
 function adminEmpty(message){return `<p class="empty">${escapeHTML(message)}</p>`;}
 function renderAdmin(){
- history.replaceState(null,'',APP_BASE+'?view=admin&section='+encodeURIComponent(adminSection));
+ history.replaceState(null,'',APP_BASE+'?view=admin&section='+encodeURIComponent(adminSection)+'&scope='+encodeURIComponent(adminStudyScope));
  document.querySelectorAll('[data-admin-section]').forEach(button=>{if(button.dataset.adminSection===adminSection)button.setAttribute('aria-current','page');else button.removeAttribute('aria-current');});
  const root=$('#admin-content'),{users,studies,reminders,events,settings}=adminData;
- $('#admin-stats').innerHTML=statsHTML([[users.filter(u=>!u.disabled).length,'Active accounts'],[studies.filter(s=>!s.archived).length,'Active studies'],[studies.filter(s=>!s.archived).reduce((n,s)=>n+s.overdue_count,0),'Overdue milestones'],[reminders.filter(r=>r.status==='failed').length,'Failed emails (latest 100)']]);
+ const scopeSelect=$('#admin-study-scope');scopeSelect.replaceChildren();for(const [scope,label] of Object.entries(studyGroups)){const count=scope==='all'?Object.values(adminData.study_counts).reduce((a,b)=>a+b,0):adminData.study_counts[scope]||0;scopeSelect.add(new Option(label+' ('+count+')',scope));}scopeSelect.value=adminStudyScope;
+ $('#admin-stats').innerHTML=statsHTML([[users.filter(u=>!u.disabled).length,'Active accounts'],[studies.filter(s=>!s.archived).length,'Active '+studyGroups[adminStudyScope].toLowerCase()],[studies.filter(s=>!s.archived).reduce((n,s)=>n+s.overdue_count,0),'Overdue milestones'],[reminders.filter(r=>r.status==='failed').length,'Failed emails (latest 100)']]);
  if(adminSection==='overview'){
   root.innerHTML=`<div class="admin-overview"><article class="admin-card"><p class="eyebrow">ACCOUNT ACCESS</p><h2>Give each person the right access</h2><p>Create individual accounts, assign their workspace role, then add their email to the appropriate study team.</p><button class="primary" id="admin-add-user">Create account</button></article><article class="admin-card"><p class="eyebrow">REMINDER SERVICE</p><h2>${settings.reminders_paused?'Reminders paused':settings.email_mode==='live'?'Live sending enabled':'Email test mode'}</h2><p>${settings.email_mode==='capture'?'Messages are saved in the outbox. Real email delivery needs a verified sender and service credentials.':'The configured email provider receives milestone reminders.'}</p><p class="muted">Schedule: ${escapeHTML(settings.schedule)}. Sender: ${settings.sender_configured?'configured':'not configured'}.</p></article></div><h2>Recent administration activity</h2>${adminEventHTML(events.slice(0,8))}`;
   $('#admin-add-user').addEventListener('click',openAccountCreate);
@@ -84,15 +89,20 @@ function renderAdmin(){
   }
  }
  if(adminSection==='studies'){
-  root.innerHTML=`<div class="section-title"><div><h2>All study workspaces</h2><p>Archived studies retain their forms and history. Their reminders are stopped until restored.</p></div><label>Find study<input id="admin-study-search" type="search" placeholder="Title or study code" value="${escapeHTML(adminStudyQuery)}"></label></div><div class="admin-study-list">${studies.map(s=>`<article class="admin-study" data-study="${escapeHTML(s.id)}"><div><p class="eyebrow">${escapeHTML(s.code)}</p><h3>${escapeHTML(s.title)}</h3><p>${s.complete_count}/15 complete · ${s.team_count} team members · ${s.overdue_count} overdue</p><span class="badge">${s.archived?'Archived':s.workspace_id.startsWith('demo:')?'Demo workspace':'Active'}</span></div><div class="admin-user-actions"><button class="outline admin-study-open">Open study</button><button class="text-button admin-study-archive">${s.archived?'Restore study':'Archive study'}</button></div></article>`).join('')}</div>`;
+  root.innerHTML=`<div class="section-title"><div><h2>${escapeHTML(studyGroups[adminStudyScope])}</h2><p>Archived studies retain their forms and history. Their reminders are stopped until restored.</p></div><label>Find study<input id="admin-study-search" type="search" placeholder="Title or study code" value="${escapeHTML(adminStudyQuery)}"></label></div><div class="admin-study-list">${studies.map(s=>`<article class="admin-study" data-study="${escapeHTML(s.id)}"><div><p class="eyebrow">${escapeHTML(s.code)}</p><h3>${escapeHTML(s.title)}</h3><p>${s.complete_count}/15 complete · ${s.team_count} team members · ${s.overdue_count} overdue</p><span class="badge">${s.archived?'Archived':s.workspace_id.startsWith('demo:')?'Demo workspace':'Active'}</span></div><div class="admin-user-actions"><button class="outline admin-study-open">Open study</button><button class="text-button admin-study-archive">${s.archived?'Restore study':'Archive study'}</button></div></article>`).join('')}</div>`;
   for(const row of root.querySelectorAll('[data-study]')){const study=studies.find(s=>s.id===row.dataset.study);row.querySelector('.admin-study-open').addEventListener('click',()=>{$('#admin-panel').hidden=true;$('#admin-nav').classList.remove('active');selectStudy(study.id);});row.querySelector('.admin-study-archive').addEventListener('click',()=>adminAction('/api/admin/studies/'+study.id,{archived:!study.archived},study.archived?'Study restored.':'Study archived.'));}
   for(const row of root.querySelectorAll('[data-study]'))row.hidden=!row.textContent.toLowerCase().includes(adminStudyQuery.toLowerCase());
   $('#admin-study-search').addEventListener('input',event=>{adminStudyQuery=event.target.value;const query=adminStudyQuery.toLowerCase();for(const row of root.querySelectorAll('[data-study]'))row.hidden=!row.textContent.toLowerCase().includes(query);});
  }
  if(adminSection==='reminders'){
-  root.innerHTML=`<div class="section-title"><div><h2>Reminder oversight</h2><p>Latest 100 messages across all studies.</p></div><button class="primary" id="admin-run-reminders">Check due reminders</button></div><div class="admin-card"><label class="check-label"><input id="admin-reminders-paused" type="checkbox" ${settings.reminders_paused?'checked':''}>Pause all milestone reminders</label><p class="muted">Pausing preserves milestone settings. Archived studies are always excluded.</p><button id="admin-save-settings" class="outline">Save reminder setting</button><p>Email mode: <strong>${escapeHTML(settings.email_mode)}</strong> · Sender ${settings.sender_configured?'configured':'not configured'}</p></div><div class="admin-reminder-list">${reminders.length?reminders.map(r=>`<article class="admin-reminder"><span class="badge ${r.status==='failed'?'status-blocked':''}">${escapeHTML(r.status)}</span><div><strong>${escapeHTML(r.subject)}</strong><p>${escapeHTML(r.code)} · ${escapeHTML(r.recipient)}</p>${r.error?`<p class="late-text">${escapeHTML(r.error)}</p>`:''}</div><time>${dateText(r.created_at)}</time></article>`).join(''):adminEmpty('No reminder messages have been prepared.')}</div>`;
+  root.innerHTML=`<div class="section-title"><div><h2>Reminder oversight</h2><p>Latest 100 messages in this study group. Global checks cover all active studies.</p></div><button class="primary" id="admin-run-reminders">Check due reminders</button></div><div class="admin-card"><label class="check-label"><input id="admin-reminders-paused" type="checkbox" ${settings.reminders_paused?'checked':''}>Pause all milestone reminders</label><p class="muted">Pausing preserves milestone settings. Archived studies are always excluded.</p><button id="admin-save-settings" class="outline">Save reminder setting</button><p>Email mode: <strong>${escapeHTML(settings.email_mode)}</strong> · Sender ${settings.sender_configured?'configured':'not configured'}</p></div><div class="admin-reminder-list">${reminders.length?reminders.map(r=>`<article class="admin-reminder"><span class="badge ${r.status==='failed'?'status-blocked':''}">${escapeHTML(r.status)}</span><div><strong>${escapeHTML(r.subject)}</strong><p>${escapeHTML(r.code)} · ${escapeHTML(r.recipient)}</p>${r.error?`<p class="late-text">${escapeHTML(r.error)}</p>`:''}</div><time>${dateText(r.created_at)}</time></article>`).join(''):adminEmpty('No reminder messages have been prepared.')}</div>`;
   $('#admin-save-settings').addEventListener('click',()=>adminAction('/api/admin/settings',{reminders_paused:$('#admin-reminders-paused').checked},'Reminder setting saved.'));
   $('#admin-run-reminders').addEventListener('click',()=>adminAction('/api/reminders/run',{},'Global reminder check completed.'));
+ }
+ if(adminSection==='requests'){
+  const requests=adminData.demo_requests||[];
+  root.innerHTML='<h2>Demo requests</h2><p>Review enquiries from the welcome page. Requests do not create accounts or send email automatically.</p>'+(requests.length?requests.map(r=>`<article class="admin-request" data-request="${escapeHTML(r.id)}"><div><h3>${escapeHTML(r.name)}</h3><p><strong>${escapeHTML(r.organisation)}</strong></p><p>${escapeHTML(r.email)}</p><p>${escapeHTML(r.message||'No additional message.')}</p><p class="muted">Received ${dateText(r.created_at)}</p></div><div><label>Request status<select class="request-status" aria-label="Status for ${escapeHTML(r.email)}">${['new','contacted','closed'].map(value=>`<option value="${value}" ${r.status===value?'selected':''}>${value==='new'?'New':value==='contacted'?'Contacted':'Closed'}</option>`).join('')}</select></label><label>Follow-up notes<textarea class="request-notes" rows="2" maxlength="2000">${escapeHTML(r.notes)}</textarea></label><button class="outline request-save">Save request</button></div></article>`).join(''):adminEmpty('No demo requests yet. New enquiries will appear here.'));
+  for(const row of root.querySelectorAll('[data-request]'))row.querySelector('.request-save').addEventListener('click',()=>adminAction('/api/admin/demo-requests/'+row.dataset.request,{status:row.querySelector('.request-status').value,notes:row.querySelector('.request-notes').value},'Demo request updated.'));
  }
  if(adminSection==='activity')root.innerHTML='<h2>Administration audit log</h2><p>Latest 100 account, access and reminder-control events. Study form changes remain in each study’s Activity tab.</p>'+adminEventHTML(events);
 }
